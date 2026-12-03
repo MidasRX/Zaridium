@@ -7,12 +7,44 @@ local IconData = require("IconData")
 
 local Icons = {}
 
+local EXTRA_ALIASES = {
+	videocam = "crop_free",
+	camera = "crop_free",
+	camera_alt = "crop_free",
+	analytics = "bar_chart",
+	stats = "bar_chart",
+	telemetry = "bar_chart",
+	flash_on = "bolt",
+	flash = "bolt",
+	lightning = "bolt",
+	combat = "bolt",
+	directions_run = "speed",
+	run = "speed",
+	sprint = "speed",
+	walk = "speed",
+	movement = "speed",
+	move = "speed",
+	sword = "shield",
+	swords = "shield",
+	target = "gps_fixed",
+	ads_click = "my_location",
+	aim = "my_location",
+	aimbot = "gps_fixed",
+	radar = "explore",
+	zoom_in = "open_in_full",
+	zoom_out = "close_fullscreen",
+	fullscreen = "open_in_full",
+	fullscreen_exit = "close_fullscreen",
+	misc = "extension",
+	visuals = "visibility",
+}
+
 function Icons.Resolve(name)
 	if typeof(name) ~= "string" then
 		return nil
 	end
 	local key = string.lower(name):gsub("[%s%-]", "_")
-	local alias = IconData.Aliases[key]
+	local alias = IconData.Aliases[key] or EXTRA_ALIASES[key]
 	if alias then
 		key = alias
 	end
@@ -20,6 +52,11 @@ function Icons.Resolve(name)
 end
 
 function Icons.Has(name)
+	if typeof(name) == "number" then
+		return true
+	elseif typeof(name) == "string" and (name:find("^rbxassetid://") or name:find("^rbxasset://") or name:find("^http")) then
+		return true
+	end
 	return Icons.Resolve(name) ~= nil
 end
 

@@ -155,13 +155,18 @@ function Util.IsPointer(input)
 	return kind == Enum.UserInputType.MouseButton1 or kind == Enum.UserInputType.Touch
 end
 
--- Returns a position in the same space as GuiObject.AbsolutePosition (ScreenGui with IgnoreGuiInset).
+-- Returns mouse position in the same space as GuiObject.AbsolutePosition.
+function Util.MousePosition()
+	local inset = GuiService:GetGuiInset()
+	return UserInputService:GetMouseLocation() - inset
+end
+
+-- Returns a position in the same space as GuiObject.AbsolutePosition.
 function Util.PointerPosition(input)
 	if input.UserInputType == Enum.UserInputType.Touch then
-		local inset = GuiService:GetGuiInset()
-		return Vector2.new(input.Position.X + inset.X, input.Position.Y + inset.Y)
+		return Vector2.new(input.Position.X, input.Position.Y)
 	end
-	return UserInputService:GetMouseLocation()
+	return Util.MousePosition()
 end
 
 --// Math / color \\--

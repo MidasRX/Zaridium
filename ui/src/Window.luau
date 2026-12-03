@@ -9,6 +9,10 @@ local Components = require("Components")
 local Controls = require("Controls")
 
 local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local GuiService = game:GetService("GuiService")
+local HttpService = game:GetService("HttpService")
+local Players = game:GetService("Players")
 
 local Frame, Text, List, Padding = Components.Frame, Components.Text, Components.List, Components.Padding
 
@@ -75,17 +79,20 @@ function Tab:AddSection(opts)
 	opts = opts or {}
 	local section = setmetatable({ _items = {}, _hidden = false, Tab = self }, Section)
 
+	local surfaceRole = opts.Elevated and "SurfaceContainerHigh" or "SurfaceContainer"
 	local card = Frame({
 		Name = opts.Title or "Section",
 		Size = UDim2.new(1, 0, 0, 0),
 		AutoSize = "Y",
-		Role = opts.Elevated and "SurfaceContainerHigh" or "SurfaceContainer",
+		Role = surfaceRole,
 		Radius = "Large",
 		Clip = true,
 		Parent = self.Page,
 	})
 	card.LayoutOrder = opts.LayoutOrder or (#self.Sections + 1)
 	section.Card = card
+	section.SurfaceRole = surfaceRole
+	Core.SetSurfaceRole(card, surfaceRole)
 	List(card, 0)
 
 	if opts.Title and opts.Title ~= "" then
@@ -94,14 +101,16 @@ function Tab:AddSection(opts)
 		Padding(header, 0, 16, 0, 16)
 		local left = 0
 		if opts.Icon then
-			Icons.Create(opts.Icon, {
+			local iconObj = Icons.Create(opts.Icon, {
 				Size = 20,
 				Color = "Primary",
 				Position = UDim2.new(0, 0, 0.5, 0),
 				AnchorPoint = Vector2.new(0, 0.5),
 				Parent = header,
 			})
-			left = 30
+			if iconObj.Visible then
+				left = 30
+			end
 		end
 		section.Title = Text({
 			Parent = header,
@@ -120,6 +129,7 @@ function Tab:AddSection(opts)
 	body.LayoutOrder = 0
 	List(body, 0)
 	Padding(body, 0, 0, 8, 0)
+	Core.SetSurfaceRole(body, surfaceRole)
 	section.Body = body
 
 	table.insert(self.Sections, section)
@@ -176,6 +186,24 @@ function Window.new(library, opts)
 		ZIndex = 10,
 		Parent = root,
 	})
+	main.Active = true
+	local modalSink = Instance.new("TextButton")
+	modalSink.Name = "ModalSink"
+	modalSink.BackgroundTransparency = 1
+	modalSink.BorderSizePixel = 0
+	modalSink.Text = ""
+	modalSink.AutoButtonColor = false
+	modalSink.Selectable = false
+	modalSink.Active = true
+	modalSink.Modal = false
+	modalSink.Visible = false
+	modalSink.Size = UDim2.fromScale(1, 1)
+	modalSink.ZIndex = 1
+	modalSink.Parent = main
+	self._modalSink = modalSink
+	local guidShort = string.sub(HttpService:GenerateGUID(false), 1, 8)
+	self._cursorStep = "ZaridiumUI_Cursor_" .. guidShort
+	self._cursorPreStep = "ZaridiumUI_CursorPre_" .. guidShort
 	local outline = Instance.new("UIStroke")
 	outline.Thickness = 1
 	Core.Bind(outline, "Color", "OutlineVariant")
@@ -280,7 +308,7 @@ function Window.new(library, opts)
 		self:_applySearch()
 	end))
 
-	if opts.ThemeButton ~= false then
+	if opts.ThemeButton == true then
 		local themeButton = Components.IconButton({
 			Parent = actions,
 			Icon = "dark_mode",
@@ -692,7 +720,25 @@ function Window:_refreshBadge(tab)
 		return
 	end
 	nav.badge.Visible = true
-	nav.badgeLabel.Text = typeof(badge) == "number" and tostring(math.min(badge, 99)) or tostring(badge)
+	if badge == true then
+		nav.badgeLabel.Visible = false
+		nav.badgeLabel.Text = ""
+		nav.badgePadding.PaddingLeft = UDim.new(0, 0)
+		nav.badgePadding.PaddingRight = UDim.new(0, 0)
+		nav.badgeConstraint.MinSize = Vector2.new(8, 8)
+		nav.badge.Size = UDim2.fromOffset(8, 8)
+		nav.badge.Position = UDim2.new(0.5, 10, 0, 5)
+	else
+		local text = typeof(badge) == "number" and (badge > 99 and "99+" or tostring(math.floor(badge))) or tostring(badge)
+		nav.badgeLabel.Visible = true
+		nav.badgeLabel.Text = text
+		local singleChar = #text <= 1
+		nav.badgePadding.PaddingLeft = UDim.new(0, singleChar and 0 or 5)
+		nav.badgePadding.PaddingRight = UDim.new(0, singleChar and 0 or 5)
+		nav.badgeConstraint.MinSize = Vector2.new(16, 16)
+		nav.badge.Size = UDim2.fromOffset(0, 16)
+		nav.badge.Position = UDim2.new(0.5, 6, 0, 2)
+	end
 end
 
 function Window:_renderTabState(tab, animate)
@@ -714,10 +760,11 @@ function Window:AddTab(opts)
 		opts = { Name = opts }
 	end
 	opts = opts or {}
+	local rawIcon = opts.Icon or "widgets"
 	local tab = setmetatable({
 		Window = self,
 		Name = opts.Name or ("Tab " .. (#self.Tabs + 1)),
-		IconName = opts.Icon or "widgets",
+		IconName = Icons.Has(rawIcon) and rawIcon or "widgets",
 		Sections = {},
 		_badge = opts.Badge,
 	}, Tab)
@@ -761,8 +808,9 @@ function Window:AddTab(opts)
 	})
 	local badge = Frame({
 		Name = "Badge",
-		Size = UDim2.fromOffset(16, 16),
-		Position = UDim2.new(0.5, 10, 0, 4),
+		Size = UDim2.fromOffset(0, 16),
+		AutoSize = "X",
+		Position = UDim2.new(0.5, 6, 0, 2),
 		AnchorPoint = Vector2.new(0, 0),
 		Role = "Error",
 		Radius = "Full",
@@ -770,16 +818,34 @@ function Window:AddTab(opts)
 		Parent = holder,
 	})
 	badge.Visible = false
+	local badgeConstraint = Instance.new("UISizeConstraint")
+	badgeConstraint.MinSize = Vector2.new(16, 16)
+	badgeConstraint.MaxSize = Vector2.new(40, 16)
+	badgeConstraint.Parent = badge
+	local badgePadding = Padding(badge, 0, 5, 0, 5)
+	List(badge, 0, Enum.FillDirection.Horizontal, Enum.HorizontalAlignment.Center, Enum.VerticalAlignment.Center)
 	local badgeLabel = Text({
 		Parent = badge,
 		Style = "LabelSmall",
 		Role = "OnError",
-		Size = UDim2.fromScale(1, 1),
+		Size = UDim2.fromOffset(0, 14),
+		AutoSize = "X",
 		XAlign = Enum.TextXAlignment.Center,
+		YAlign = Enum.TextYAlignment.Center,
 		ZIndex = 20,
 	})
 	badgeLabel.TextSize = 10
-	tab._nav = { holder = holder, pill = pill, icon = icon, label = label, badge = badge, badgeLabel = badgeLabel }
+	Assets.Apply(badgeLabel, "SemiBold")
+	tab._nav = {
+		holder = holder,
+		pill = pill,
+		icon = icon,
+		label = label,
+		badge = badge,
+		badgeLabel = badgeLabel,
+		badgePadding = badgePadding,
+		badgeConstraint = badgeConstraint,
+	}
 
 	Components.Interactive(holder, {
 		Radius = "Large",
@@ -919,6 +985,120 @@ function Window:ClearSearch()
 end
 
 --// Visibility \\--
+function Window:_setCursorUnlock(unlocked)
+	if self._modalSink then
+		self._modalSink.Modal = unlocked
+		self._modalSink.Visible = unlocked
+	end
+	if unlocked then
+		if not self._cursorBound then
+			self._savedMouseBehavior = UserInputService.MouseBehavior
+			self._savedMouseIcon = UserInputService.MouseIconEnabled
+			self._savedCameraMode = nil
+			self._hiddenCustomCursorGui = nil
+			self._cursorBound = true
+
+			local function enforce()
+				if not self.Visible then
+					return
+				end
+				local menuOpen = false
+				pcall(function()
+					menuOpen = GuiService and GuiService.MenuIsOpen == true
+				end)
+				if menuOpen then
+					return
+				end
+				pcall(function()
+					local lp = Players and Players.LocalPlayer
+					if lp then
+						if Enum.CameraMode and lp.CameraMode == Enum.CameraMode.LockFirstPerson then
+							if self._savedCameraMode == nil then
+								self._savedCameraMode = Enum.CameraMode.LockFirstPerson
+							end
+							lp.CameraMode = Enum.CameraMode.Classic
+						end
+						local pg = lp:FindFirstChild("PlayerGui")
+						local ccg = pg and pg:FindFirstChild("CustomCursorGui")
+						if ccg and ccg:IsA("ScreenGui") and ccg.Enabled then
+							self._hiddenCustomCursorGui = ccg
+							ccg.Enabled = false
+						end
+					end
+				end)
+				if UserInputService.MouseBehavior ~= Enum.MouseBehavior.Default then
+					UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+				end
+				if UserInputService.MouseIconEnabled ~= true then
+					UserInputService.MouseIconEnabled = true
+				end
+			end
+
+			if UserInputService.GetPropertyChangedSignal then
+				pcall(function()
+					self._behConn = UserInputService:GetPropertyChangedSignal("MouseBehavior"):Connect(enforce)
+					self._iconConn = UserInputService:GetPropertyChangedSignal("MouseIconEnabled"):Connect(enforce)
+				end)
+			end
+			if RunService.BindToRenderStep then
+				pcall(function()
+					local prePrio = (Enum.RenderPriority.Input and Enum.RenderPriority.Input.Value or 100) + 1
+					RunService:BindToRenderStep(self._cursorPreStep, prePrio, enforce)
+					local prio = (Enum.RenderPriority.Last and Enum.RenderPriority.Last.Value or 2000) + 100
+					RunService:BindToRenderStep(self._cursorStep, prio, enforce)
+				end)
+			end
+			if RunService.RenderStepped then
+				pcall(function()
+					self._renderConn = RunService.RenderStepped:Connect(enforce)
+				end)
+			end
+			enforce()
+		end
+		pcall(function()
+			UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+			UserInputService.MouseIconEnabled = true
+		end)
+	elseif self._cursorBound then
+		self._cursorBound = false
+		if self._behConn then
+			self._behConn:Disconnect()
+			self._behConn = nil
+		end
+		if self._iconConn then
+			self._iconConn:Disconnect()
+			self._iconConn = nil
+		end
+		if self._renderConn then
+			self._renderConn:Disconnect()
+			self._renderConn = nil
+		end
+		if RunService.UnbindFromRenderStep then
+			pcall(function()
+				RunService:UnbindFromRenderStep(self._cursorPreStep)
+				RunService:UnbindFromRenderStep(self._cursorStep)
+			end)
+		end
+		pcall(function()
+			local lp = Players and Players.LocalPlayer
+			if lp and self._savedCameraMode ~= nil then
+				lp.CameraMode = self._savedCameraMode
+			end
+			self._savedCameraMode = nil
+			if self._hiddenCustomCursorGui and self._hiddenCustomCursorGui.Parent then
+				self._hiddenCustomCursorGui.Enabled = true
+			end
+			self._hiddenCustomCursorGui = nil
+			if self._savedMouseBehavior ~= nil then
+				UserInputService.MouseBehavior = self._savedMouseBehavior
+			end
+			if self._savedMouseIcon ~= nil then
+				UserInputService.MouseIconEnabled = self._savedMouseIcon
+			end
+		end)
+	end
+end
+
 function Window:SetVisible(visible)
 	visible = visible and true or false
 	if visible == self.Visible then
@@ -927,6 +1107,7 @@ function Window:SetVisible(visible)
 	self.Visible = visible
 	local main, shadow = self.Main, self.Shadow
 	Core.ClosePopups()
+	self:_setCursorUnlock(visible)
 	if visible then
 		main.Visible = true
 		shadow.Visible = true
@@ -979,6 +1160,8 @@ function Window:SetTitle(title, subtitle)
 end
 
 function Window:Destroy()
+	self.Visible = false
+	self:_setCursorUnlock(false)
 	self._maid:Clean()
 	self.Main:Destroy()
 	self.Shadow:Destroy()

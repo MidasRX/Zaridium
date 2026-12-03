@@ -131,9 +131,11 @@ function Components.Interactive(host, opts)
 		Clicked = Util.Signal.new(),
 	}
 
+	local isAutoSized = host.AutomaticSize ~= nil and host.AutomaticSize ~= Enum.AutomaticSize.None
 	local layer = Components.Frame({
 		Name = "StateLayer",
 		Canvas = true,
+		Size = isAutoSized and UDim2.fromOffset(0, 0) or UDim2.fromScale(1, 1),
 		ZIndex = opts.ZIndex or 1,
 	})
 	layer.Parent = host
@@ -151,10 +153,30 @@ function Components.Interactive(host, opts)
 	hit.BorderSizePixel = 0
 	hit.Text = ""
 	hit.AutoButtonColor = false
-	hit.Size = UDim2.fromScale(1, 1)
+	hit.Size = isAutoSized and UDim2.fromOffset(0, 0) or UDim2.fromScale(1, 1)
 	hit.ZIndex = (opts.ZIndex or 1) + 8
 	hit.Selectable = opts.CanFocus == true
 	hit.Parent = host
+
+	if isAutoSized then
+		local function syncBounds()
+			local scale = math.max(Util.Scale, 0.01)
+			local abs = host.AbsoluteSize
+			local pad = host:FindFirstChildOfClass("UIPadding")
+			local padX = pad and (pad.PaddingLeft.Offset + pad.PaddingRight.Offset) or 0
+			local padY = pad and (pad.PaddingTop.Offset + pad.PaddingBottom.Offset) or 0
+			local pos = pad and UDim2.fromOffset(-pad.PaddingLeft.Offset, -pad.PaddingTop.Offset) or UDim2.new()
+			local size = UDim2.fromOffset(math.max(math.ceil(abs.X / scale), 0), math.max(math.ceil(abs.Y / scale), 0))
+			if padX > 0 or padY > 0 then
+				layer.Position = pos
+				hit.Position = pos
+			end
+			layer.Size = size
+			hit.Size = size
+		end
+		maid:Give(host:GetPropertyChangedSignal("AbsoluteSize"):Connect(syncBounds))
+		task.defer(syncBounds)
+	end
 
 	local function refresh()
 		local transparency = 1
@@ -217,6 +239,9 @@ function Components.Interactive(host, opts)
 	end
 
 	maid:Give(hit.MouseEnter:Connect(function()
+		if self.Disabled then
+			return
+		end
 		self.Hovering = true
 		refresh()
 		if opts.OnHover then
@@ -271,14 +296,31 @@ function Components.Interactive(host, opts)
 			opts.OnClick(input)
 		end
 	end))
+	maid:Give(host.Destroying:Connect(function()
+		if opts.Tooltip then
+			Core.HideTooltip(host)
+		end
+		maid:Clean()
+	end))
 
 	function self:SetDisabled(disabled)
 		self.Disabled = disabled and true or false
 		hit.Active = not self.Disabled
+		if self.Disabled then
+			self.Hovering = false
+			self.Pressing = false
+			fadeRipples()
+			if opts.Tooltip then
+				Core.HideTooltip(host)
+			end
+		end
 		refresh()
 	end
 
 	function self:Destroy()
+		if opts.Tooltip then
+			Core.HideTooltip(host)
+		end
 		maid:Clean()
 		layer:Destroy()
 		hit:Destroy()
@@ -329,7 +371,7 @@ function Components.InstallTooltips(overlay)
 		Name = "Tooltip",
 		Role = "InverseSurface",
 		Radius = "XSmall",
-		Size = UDim2.fromOffset(10, 28),
+		Size = UDim2.fromOffset(0, 28),
 		AutoSize = "XY",
 		ZIndex = 400,
 		Parent = overlay,
@@ -346,17 +388,77 @@ function Components.InstallTooltips(overlay)
 	})
 	local owner = nil
 	local token = 0
+	local scale = overlay:FindFirstChildOfClass("UIScale")
+
+	local function isVisibleInTree(gui)
+		local cur = gui
+		while cur do
+			if cur.Visible == false then
+				return false
+			end
+			if cur:IsA("ScreenGui") then
+				return cur.Enabled ~= false
+			end
+			cur = cur.Parent
+		end
+		return true
+	end
+
+	local function isPointerOver(gui, mouse)
+		local size = gui.AbsoluteSize
+		if size.X < 1 or size.Y < 1 then
+			return true
+		end
+		local pos = gui.AbsolutePosition
+		local margin = 4
+		return mouse.X >= pos.X - margin
+			and mouse.X <= pos.X + size.X + margin
+			and mouse.Y >= pos.Y - margin
+			and mouse.Y <= pos.Y + size.Y + margin
+	end
+
+	local function positionTip(mouse)
+		local s = (scale and scale.Scale) or math.max(Util.Scale, 0.01)
+		local origin = overlay.AbsolutePosition
+		local overlaySize = overlay.AbsoluteSize / s
+		local localMouse = (mouse - origin) / s
+		local tipSize = tip.AbsoluteSize / s
+		local x = localMouse.X + 12
+		local y = localMouse.Y + 16
+		if tipSize.Y > 0 and y + tipSize.Y > overlaySize.Y - 8 then
+			y = localMouse.Y - tipSize.Y - 10
+		end
+		if overlaySize.X > 16 then
+			x = math.clamp(x, 8, math.max(8, overlaySize.X - tipSize.X - 8))
+		end
+		if overlaySize.Y > 16 then
+			y = math.clamp(y, 8, math.max(8, overlaySize.Y - tipSize.Y - 8))
+		end
+		tip.Position = UDim2.fromOffset(math.floor(x + 0.5), math.floor(y + 0.5))
+	end
 
 	function Core.ShowTooltip(text, host)
 		token += 1
 		local mine = token
 		owner = host
-		task.delay(0.45, function()
-			if mine ~= token or owner ~= host or not host.Parent then
+		task.delay(0.4, function()
+			if mine ~= token or owner ~= host or not host.Parent or not isVisibleInTree(host) then
+				return
+			end
+			local mouse = Util.MousePosition()
+			if not isPointerOver(host, mouse) then
+				owner = nil
 				return
 			end
 			label.Text = text
 			tip.Visible = true
+			positionTip(mouse)
+			-- Re-clamp once AutomaticSize computes the tooltip dimensions on first reveal.
+			task.defer(function()
+				if mine == token and tip.Visible then
+					positionTip(Util.MousePosition())
+				end
+			end)
 		end)
 	end
 
@@ -368,13 +470,14 @@ function Components.InstallTooltips(overlay)
 		end
 	end
 
-	local scale = overlay:FindFirstChildOfClass("UIScale")
 	local connection = UserInputService.InputChanged:Connect(function(input)
 		if tip.Visible and input.UserInputType == Enum.UserInputType.MouseMovement then
-			local s = scale and scale.Scale or 1
-			local origin = overlay.AbsolutePosition
-			local mouse = UserInputService:GetMouseLocation()
-			tip.Position = UDim2.fromOffset((mouse.X - origin.X) / s + 14, (mouse.Y - origin.Y) / s + 18)
+			local mouse = Util.MousePosition()
+			if owner and (not owner.Parent or not isVisibleInTree(owner) or not isPointerOver(owner, mouse)) then
+				Core.HideTooltip()
+				return
+			end
+			positionTip(mouse)
 		end
 	end)
 

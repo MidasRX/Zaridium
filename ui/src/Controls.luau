@@ -133,7 +133,6 @@ local function makeRow(container, opts, minHeight)
 		Size = UDim2.new(0, 0, 1, 0),
 		Position = UDim2.fromScale(1, 0),
 		AnchorPoint = Vector2.new(1, 0),
-		AutoSize = "X",
 		Parent = content,
 	})
 
@@ -184,15 +183,19 @@ local function makeRow(container, opts, minHeight)
 end
 
 local function reserveRight(block, right, extra)
-	-- keep the text block clear of the right-hand control
-	right:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+	-- Keep the text block clear of the right-hand control and responsive to window resizes.
+	local function sync()
 		local scale = math.max(Util.Scale, 0.01)
-		block.Size = UDim2.new(block.Size.X.Scale, block.Size.X.Offset, 1, 0)
-		local parentWidth = block.Parent.AbsoluteSize.X / scale
-		local used = right.AbsoluteSize.X / scale + (extra or 12)
+		local used = right.Size.X.Offset
+		if used < 1 then
+			used = right.AbsoluteSize.X / scale
+		end
 		local left = block.Position.X.Offset
-		block.Size = UDim2.new(0, math.max(parentWidth - used - left, 20), 1, 0)
-	end)
+		block.Size = UDim2.new(1, -(left + math.ceil(used) + (extra or 12)), 1, 0)
+	end
+	right:GetPropertyChangedSignal("AbsoluteSize"):Connect(sync)
+	right:GetPropertyChangedSignal("Size"):Connect(sync)
+	sync()
 end
 
 local function bindDisabled(self, ...)
@@ -652,6 +655,8 @@ end
 function Controls.AddInput(container, opts)
 	local self = newControl("Input", opts, container)
 	self.Value = opts.Default or ""
+	local surfaceRole = opts.SurfaceRole or Core.GetSurfaceRole(container, "SurfaceContainer")
+	local hasLabel = opts.Text ~= nil and opts.Text ~= ""
 
 	local row = Frame({
 		Name = opts.Flag or opts.Text or "Input",
@@ -674,22 +679,25 @@ function Controls.AddInput(container, opts)
 	-- Floating label sits on the border when focused or filled (outlined text field).
 	local labelBack = Frame({
 		Name = "LabelBack",
-		Size = UDim2.fromOffset(0, 12),
+		Size = UDim2.fromOffset(0, 16),
 		AutoSize = "X",
 		Position = UDim2.new(0, 12, 0, 0),
 		AnchorPoint = Vector2.new(0, 0.5),
-		Role = "Surface",
+		Role = surfaceRole,
 		ZIndex = 4,
 		Parent = field,
 	})
-	Padding(labelBack, 0, 4, 0, 4)
+	Padding(labelBack, 0, 5, 0, 5)
 	labelBack.BackgroundTransparency = 1
+	labelBack.Visible = hasLabel
 	local label = Text({
 		Parent = labelBack,
 		Text = opts.Text or "",
 		Style = "BodyLarge",
 		Role = "OnSurfaceVariant",
 		Size = UDim2.fromOffset(0, 16),
+		Position = UDim2.fromScale(0, 0.5),
+		AnchorPoint = Vector2.new(0, 0.5),
 		AutoSize = "X",
 		ZIndex = 5,
 	})
@@ -732,23 +740,37 @@ function Controls.AddInput(container, opts)
 		local floating = focused or box.Text ~= ""
 		local duration = animate and Util.Motion.Short or 0
 		if floating then
-			labelBack.BackgroundTransparency = 0
+			labelBack.BackgroundTransparency = hasLabel and 0 or 1
+			labelBack.Size = UDim2.fromOffset(0, 16)
 			Util.Tween(labelBack, duration, { Position = UDim2.new(0, 12, 0, 0) }, Enum.EasingStyle.Quad)
 			label.TextSize = 12
+			label.Size = UDim2.fromOffset(0, 16)
 			Core.Set(label, "TextColor3", focused and "Primary" or "OnSurfaceVariant", duration)
-			Util.Tween(label, duration, { Size = UDim2.fromOffset(0, 14) })
 		else
 			labelBack.BackgroundTransparency = 1
+			labelBack.Size = UDim2.fromOffset(0, 22)
 			Util.Tween(labelBack, duration, { Position = UDim2.new(0, 12, 0.5, 0) }, Enum.EasingStyle.Quad)
 			label.TextSize = 16
+			label.Size = UDim2.fromOffset(0, 22)
 			Core.Set(label, "TextColor3", "OnSurfaceVariant", duration)
+		end
+		if opts.Placeholder then
+			box.PlaceholderText = (focused or not hasLabel) and opts.Placeholder or ""
 		end
 		Core.Set(stroke, "Color", focused and "Primary" or "Outline", duration)
 		stroke.Thickness = focused and 2 or 1
 	end
 	renderLabel(false)
-	if opts.Placeholder then
-		box.PlaceholderText = opts.Placeholder
+
+	if opts.Tooltip then
+		self._maid:Give(field.MouseEnter:Connect(function()
+			if not self.Disabled then
+				Core.ShowTooltip(opts.Tooltip, field)
+			end
+		end))
+		self._maid:Give(field.MouseLeave:Connect(function()
+			Core.HideTooltip(field)
+		end))
 	end
 
 	self._maid:Give(box.Focused:Connect(function()
@@ -807,6 +829,8 @@ function Controls.AddDropdown(container, opts)
 	local self = newControl("Dropdown", opts, container)
 	local multi = opts.Multi == true
 	local values = opts.Values or {}
+	local surfaceRole = opts.SurfaceRole or Core.GetSurfaceRole(container, "SurfaceContainer")
+	local hasLabel = opts.Text ~= nil and opts.Text ~= ""
 	self.Values = values
 	if multi then
 		self.Value = {}
@@ -840,21 +864,25 @@ function Controls.AddDropdown(container, opts)
 	})
 	local stroke = field:FindFirstChildOfClass("UIStroke")
 	local labelBack = Frame({
-		Size = UDim2.fromOffset(0, 12),
+		Name = "LabelBack",
+		Size = UDim2.fromOffset(0, 16),
 		AutoSize = "X",
 		Position = UDim2.new(0, 12, 0, 0),
 		AnchorPoint = Vector2.new(0, 0.5),
-		Role = "Surface",
+		Role = surfaceRole,
 		ZIndex = 4,
 		Parent = field,
 	})
-	Padding(labelBack, 0, 4, 0, 4)
-	Text({
+	Padding(labelBack, 0, 5, 0, 5)
+	labelBack.Visible = hasLabel
+	local floatingLabel = Text({
 		Parent = labelBack,
 		Text = opts.Text or "",
 		Style = "BodySmall",
 		Role = "OnSurfaceVariant",
-		Size = UDim2.fromOffset(0, 14),
+		Size = UDim2.fromOffset(0, 16),
+		Position = UDim2.fromScale(0, 0.5),
+		AnchorPoint = Vector2.new(0, 0.5),
 		AutoSize = "X",
 		ZIndex = 5,
 	})
@@ -1021,6 +1049,7 @@ function Controls.AddDropdown(container, opts)
 		Core.UnregisterPopup(closeMenu)
 		Util.Tween(chevron, Util.Motion.Medium, { Rotation = 0 }, Enum.EasingStyle.Quint)
 		Core.Set(stroke, "Color", "Outline", Util.Motion.Short)
+		Core.Set(floatingLabel, "TextColor3", "OnSurfaceVariant", Util.Motion.Short)
 		stroke.Thickness = 1
 		local m = menu
 		menu = nil
@@ -1041,6 +1070,7 @@ function Controls.AddDropdown(container, opts)
 		Core.RegisterPopup(closeMenu)
 		Util.Tween(chevron, Util.Motion.Medium, { Rotation = 180 }, Enum.EasingStyle.Quint)
 		Core.Set(stroke, "Color", "Primary", Util.Motion.Short)
+		Core.Set(floatingLabel, "TextColor3", "Primary", Util.Motion.Short)
 		stroke.Thickness = 2
 		buildMenu()
 	end
@@ -1048,7 +1078,7 @@ function Controls.AddDropdown(container, opts)
 	local interactive = Components.Interactive(field, {
 		Radius = "XSmall",
 		Tooltip = opts.Tooltip,
-		ZIndex = 6,
+		ZIndex = 2,
 		OnClick = function()
 			if open then
 				closeMenu()
@@ -1340,13 +1370,15 @@ function Controls.AddChips(container, opts)
 			Core.Set(chip.label, "TextColor3", selected and "OnSecondaryContainer" or "OnSurfaceVariant", duration)
 			chip.check.Visible = selected
 			chip.stroke.Transparency = selected and 1 or 0
+			if chip.fit then
+				task.defer(chip.fit)
+			end
 		end
 	end
 	for index, value in values do
 		local frame = Frame({
 			Name = tostring(value),
-			Size = UDim2.fromOffset(0, 32),
-			AutoSize = "X",
+			Size = UDim2.fromOffset(48, 32),
 			Role = "SecondaryContainer",
 			Transparency = 1,
 			Radius = "Small",
@@ -1355,8 +1387,14 @@ function Controls.AddChips(container, opts)
 		})
 		frame.LayoutOrder = index
 		local stroke = frame:FindFirstChildOfClass("UIStroke")
-		Padding(frame, 0, 12, 0, 12)
-		local inner = Frame({ Size = UDim2.new(0, 0, 1, 0), AutoSize = "X", ZIndex = 3, Parent = frame })
+		local inner = Frame({
+			Name = "Content",
+			Size = UDim2.new(0, 0, 1, 0),
+			AutoSize = "X",
+			ZIndex = 3,
+			Parent = frame,
+		})
+		Padding(inner, 0, 12, 0, 12)
 		List(inner, 6, Enum.FillDirection.Horizontal, nil, Enum.VerticalAlignment.Center)
 		local check = Icons.Create("check", { Size = 16, Color = "OnSecondaryContainer", Parent = inner, ZIndex = 4 })
 		check.Visible = false
@@ -1371,7 +1409,17 @@ function Controls.AddChips(container, opts)
 			ZIndex = 4,
 			LayoutOrder = 1,
 		})
-		chips[value] = { frame = frame, label = label, check = check, stroke = stroke }
+		local function fitChip()
+			local scale = math.max(Util.Scale, 0.01)
+			local measured = inner.AbsoluteSize.X / scale
+			if measured < 1 then
+				measured = #tostring(value) * 8 + 24 + (check.Visible and 22 or 0)
+			end
+			frame.Size = UDim2.fromOffset(math.max(math.ceil(measured), 36), 32)
+		end
+		inner:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitChip)
+		task.defer(fitChip)
+		chips[value] = { frame = frame, label = label, check = check, stroke = stroke, fit = fitChip }
 		Components.Interactive(frame, {
 			Radius = "Small",
 			StateRole = "OnSurface",
@@ -1382,6 +1430,7 @@ function Controls.AddChips(container, opts)
 				end
 				self.Value[value] = not self.Value[value] or nil
 				render(true)
+				fitChip()
 				self:_emit(false)
 			end,
 		})
@@ -1558,8 +1607,7 @@ function Controls.AddKeybind(container, opts)
 
 	local chip = Frame({
 		Name = "Chip",
-		Size = UDim2.fromOffset(0, 32),
-		AutoSize = "X",
+		Size = UDim2.fromOffset(64, 32),
 		Position = UDim2.fromScale(1, 0.5),
 		AnchorPoint = Vector2.new(1, 0.5),
 		Role = "SurfaceContainerHighest",
@@ -1567,22 +1615,38 @@ function Controls.AddKeybind(container, opts)
 		StrokeRole = "OutlineVariant",
 		Parent = right,
 	})
-	Padding(chip, 0, 12, 0, 12)
 	local keyLabel = Text({
 		Parent = chip,
 		Style = "LabelLarge",
 		Size = UDim2.fromOffset(0, 32),
+		Position = UDim2.fromScale(0.5, 0.5),
+		AnchorPoint = Vector2.new(0.5, 0.5),
 		AutoSize = "X",
 		XAlign = Enum.TextXAlignment.Center,
-		ZIndex = 3,
+		YAlign = Enum.TextYAlignment.Center,
+		ZIndex = 4,
 	})
-	right.Size = UDim2.new(0, 80, 1, 0)
+
+	local function fitChip()
+		local scale = math.max(Util.Scale, 0.01)
+		local textW = keyLabel.AbsoluteSize.X / scale
+		if textW < 1 then
+			textW = #keyLabel.Text * 8
+		end
+		local width = math.max(math.ceil(textW) + 24, 48)
+		chip.Size = UDim2.fromOffset(width, 32)
+		right.Size = UDim2.new(0, width, 1, 0)
+	end
+	self._maid:Give(keyLabel:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitChip))
+	self._maid:Give(keyLabel:GetPropertyChangedSignal("TextBounds"):Connect(fitChip))
 
 	local listening = false
 	local function render()
 		keyLabel.Text = listening and "Press a key…" or keyName(self.Key)
 		Core.Set(chip, "BackgroundColor3", listening and "PrimaryContainer" or "SurfaceContainerHighest", Util.Motion.Short)
 		Core.Set(keyLabel, "TextColor3", listening and "OnPrimaryContainer" or "OnSurface", Util.Motion.Short)
+		fitChip()
+		task.defer(fitChip)
 	end
 	render()
 

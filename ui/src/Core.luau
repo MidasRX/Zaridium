@@ -188,6 +188,25 @@ function Core.SetTheme(options, animate)
 	Core.ApplyTheme(animate ~= false)
 end
 
+-- Container -> Material 3 surface role name (for outlined floating-label notches).
+local surfaceRoles = setmetatable({}, { __mode = "k" })
+
+function Core.SetSurfaceRole(container, role)
+	surfaceRoles[container] = role
+end
+
+function Core.GetSurfaceRole(container, fallback)
+	local current = container
+	while current do
+		local role = surfaceRoles[current]
+		if role then
+			return role
+		end
+		current = current.Parent
+	end
+	return fallback or "SurfaceContainer"
+end
+
 --// Popups (dropdown menus, pickers) \\--
 function Core.RegisterPopup(close)
 	table.insert(Core.Popups, close)
@@ -203,6 +222,7 @@ end
 local justClosed = {}
 
 function Core.ClosePopups(except, byOutsideClick)
+	Core.HideTooltip()
 	for _, close in table.clone(Core.Popups) do
 		if close ~= except then
 			if byOutsideClick then
